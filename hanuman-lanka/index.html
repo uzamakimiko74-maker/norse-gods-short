@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hanuman Burns Lanka in 100 Seconds</title>
+<style>
+@font-face{font-family:Fredoka;src:url(fonts/Fredoka.ttf) format("truetype");font-weight:300 700}
+html,body{margin:0;height:100%;background:#0b0710;overflow:hidden;font-family:Fredoka,system-ui,sans-serif}
+#wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#cv{height:100%;max-width:100%;aspect-ratio:9/16;display:block;background:#000}
+#ui{position:absolute;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 14px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#ui button{font:600 15px Fredoka,sans-serif;border:0;border-radius:20px;padding:7px 14px;background:#fff;color:#2b1a14;cursor:pointer}
+#bar{flex:1;height:6px;background:rgba(255,255,255,.25);border-radius:3px;cursor:pointer;position:relative}
+#fill{position:absolute;left:0;top:0;bottom:0;background:#e8322a;border-radius:3px;width:0}
+#big{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);cursor:pointer}
+#big span{font:700 28px Fredoka,sans-serif;color:#fff;background:#e8322a;padding:18px 34px;border-radius:40px;box-shadow:0 6px 0 #8f1410}
+.capture #ui,.capture #big{display:none}
+</style></head><body>
+<div id="wrap"><canvas id="cv" width="1080" height="1920"></canvas></div>
+<div id="big"><span>▶ Play (sound on)</span></div>
+<div id="ui"><button id="pp">Play</button><div id="bar"><div id="fill"></div></div><button id="subs">Subs: on</button><button id="mute">Sound: on</button></div>
+<script>
+/* Hanuman Burns Lanka — QuasiMythology 100-Second Series.
+   Every frame is a pure function of t (render(t)); sound is synthesised with Web Audio and scheduled from one event list,
+   so the same page plays live and renders offline (window.renderAudio) for the MP4. Source: Sundara Kanda, Valmiki Ramayana. */
+const W = 1080, H = 1920, DUR = 90;
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ease = x => { x = clamp(x); return x * x * (3 - 2 * x) };
+const eout = x => 1 - Math.pow(1 - clamp(x), 3);
+const back = x => { x = clamp(x); const c = 1.9; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2) };
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 } }
+const OL = '#2b1a14';
+let SIL = false;                                   // silhouette mode: characters drawn as flat dark shapes
+const col = c => SIL ? '#140a1c' : c;
+
+/* ---------- drawing primitives ---------- */
+function E(x, y, rx, ry, fill, ol = 6, rot = 0) { g.beginPath(); g.ellipse(x, y, Math.abs(rx), Math.abs(ry), rot, 0, 7); if (fill) { g.fillStyle = col(fill); g.fill() } if (ol) { g.lineWidth = ol; g.strokeStyle = OL; g.stroke() } }
+function C(x, y, r, fill, ol = 6) { E(x, y, r, r, fill, ol) }
+function P(pts, fill, ol = 6) { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); if (fill) { g.fillStyle = col(fill); g.fill() } if (ol) { g.lineWidth = ol; g.strokeStyle = OL; g.lineJoin = 'round'; g.stroke() } }
+function RR(x, y, w, h, r, fill, ol = 6) { g.beginPath(); g.roundRect(x, y, w, h, r); if (fill) { g.fillStyle = col(fill); g.fill() } if (ol) { g.lineWidth = ol; g.strokeStyle = OL; g.stroke() } }
+function LN(pts, w, c, ol = 6) {            // a limb: dark outline stroke, then the coloured stroke on top
+  const path = () => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]) };
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  if (ol) { path(); g.lineWidth = w + ol * 2; g.strokeStyle = OL; g.stroke() }
+  path(); g.lineWidth = w; g.strokeStyle = col(c); g.stroke();
+}
+function BZ(p, w, c, ol = 6) {
+  const path = () => { g.beginPath(); g.moveTo(p[0][0], p[0][1]); g.bezierCurveTo(p[1][0], p[1][1], p[2][0], p[2][1], p[3][0], p[3][1]) };
+  g.lineCap = 'round'; if (ol) { path(); g.lineWidth = w + ol * 2; g.strokeStyle = OL; g.stroke() } path(); g.lineWidth = w; g.strokeStyle = col(c); g.stroke();
+}
+function bzAt(p, k) { const m = 1 - k; return [m * m * m * p[0][0] + 3 * m * m * k * p[1][0] + 3 * m * k * k * p[2][0] + k * k * k * p[3][0], m * m * m * p[0][1] + 3 * m * m * k * p[1][1] + 3 * m * k * k * p[2][1] + k * k * k * p[3][1]] }
+function txt(s, x, y, size, fill = '#fff', stroke = OL, sw = 0, align = 'center', weight = 700) {
+  g.font = `${weight} ${size}px Fredoka, sans-serif`; g.textAlign = align; g.textBaseline = 'middle';
+  if (sw) { g.lineJoin = 'round'; g.lineWidth = sw; g.strokeStyle = stroke; g.strokeText(s, x, y) } g.fillStyle = fill; g.fillText(s, x, y);
+}
+function glow(x, y, r, c0, a = 1) { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, c0); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.globalAlpha = a; g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); g.globalAlpha = 1 }
+function cam(cx = 540, cy = 960, z = 1, rot = 0) { g.translate(W / 2, H / 2); g.scale(z, z); g.rotate(rot); g.translate(-cx, -cy) }
+function shake(t, amp) { if (amp > 0) g.translate(Math.sin(t * 91) * amp, Math.cos(t * 77) * amp) }
+
+/* ---------- fire ---------- */
+const HOT = ['#c4231a', '#ff7a1a', '#ffd23f'], COOL = ['#2a5fc4', '#6fb6ff', '#e4f6ff'];
+function flame(x, y, h, t, seed = 0, cool = false) {
+  if (h <= 1) return; const pal = cool ? COOL : HOT;
+  glow(x, y - h * .35, h * 1.1, cool ? 'rgba(120,190,255,.55)' : 'rgba(255,150,40,.55)');
+  [1, .72, .45].forEach((k, i) => {
+    const hh = h * k * (1 + .1 * Math.sin(t * 13 + seed * 3 + i)), w = h * .42 * k;
+    const tx = x + Math.sin(t * 7 + seed + i * .7) * h * .16 * k;
+    g.beginPath(); g.moveTo(x - w, y); g.bezierCurveTo(x - w * 1.1, y - hh * .45, tx - w * .25, y - hh * .7, tx, y - hh);
+    g.bezierCurveTo(tx + w * .25, y - hh * .7, x + w * 1.1, y - hh * .45, x + w, y); g.bezierCurveTo(x + w * .6, y + w * .45, x - w * .6, y + w * .45, x - w, y);
+    g.fillStyle = pal[i]; g.fill();
+  });
+}
+function embers(x, y, w, h, t, seed, n = 30, cool = false) {
+  const r = rng(seed); for (let i = 0; i < n; i++) {
+    const ph = r(), sp = .35 + r() * .5, ex = x + (r() - .5) * w, k = (t * sp + ph) % 1;
+    g.globalAlpha = (1 - k) * .9; g.fillStyle = cool ? '#bfe6ff' : (r() < .5 ? '#ffd23f' : '#ff7a1a');
+    g.fillRect(ex + Math.sin(t * 2 + i) * 30, y - k * h, 6, 6);
+  } g.globalAlpha = 1;
+}
+function smoke(x, y, s, t, seed, a = .5) { const r = rng(seed); for (let i = 0; i < 6; i++) { const k = (t * .25 + r()) % 1; g.globalAlpha = a * (1 - k); C(x + (r() - .5) * 120 * s + k * 60 * s, y - k * 500 * s, (60 + k * 120) * s, '#2a2236', 0) } g.globalAlpha = 1 }
+
+/* ---------- skies and sets ---------- */
+const MOOD = {
+  day: ['#6cc0f0', '#bfe6f7', '#fff1c4'], dusk: ['#2e2463', '#d9546a', '#ffb45e'], night: ['#040820', '#0e1d4f', '#24357a'],
+  amber: ['#3a1a08', '#8a4a16', '#d9902e'], gold: ['#e88a1a', '#ffc24a', '#ffe9a6'], fire: ['#05071c', '#1a1650', '#6b2a3a']
+};
+function sky(m, t, sun = true) {
+  const c = MOOD[m], gr = g.createLinearGradient(0, -400, 0, H + 400); gr.addColorStop(0, c[0]); gr.addColorStop(.55, c[1]); gr.addColorStop(1, c[2]);
+  g.fillStyle = gr; g.fillRect(-2000, -2000, W + 4000, H + 4000);
+  if (m === 'night' || m === 'fire') { const r = rng(3); for (let i = 0; i < 140; i++) { g.globalAlpha = .4 + .6 * Math.abs(Math.sin(t * 1.3 + i)); g.fillStyle = '#fff'; const s = r() < .1 ? 5 : 3; g.fillRect(r() * 1600 - 260, r() * 1300 - 200, s, s) } g.globalAlpha = 1; if (sun) { C(830, 300, 70, '#fdf6d8', 0); glow(830, 300, 260, 'rgba(200,220,255,.35)') } }
+  if (m === 'day' && sun) { glow(820, 330, 330, 'rgba(255,250,210,.9)'); C(820, 330, 90, '#fff6cf', 0) }
+  if (m === 'dusk' && sun) { glow(540, 1150, 600, 'rgba(255,170,80,.7)'); C(540, 1150, 150, '#ffd27a', 0) }
+}
+function cloud(x, y, s, c = '#ffffff', a = 1) { g.globalAlpha = a;[[0, 0, 90], [-90, 20, 65], [95, 18, 70], [-40, -45, 60], [45, -40, 62]].forEach(([dx, dy, r]) => C(x + dx * s, y + dy * s, r * s, c, 0)); g.globalAlpha = 1 }
+function clouds(t, m = 'day', speed = 30, seed = 4, y0 = 200, n = 6) { const r = rng(seed); const c = m === 'dusk' ? '#ffc0a8' : m === 'night' ? '#2a3a7a' : '#ffffff'; for (let i = 0; i < n; i++) { const x = ((r() * 1800 + t * speed * (0.5 + r())) % 1800) - 360; cloud(x, y0 + r() * 900, .6 + r() * .8, c, .85) } }
+function sea(y, m, t, x0 = -900, x1 = W + 900) {
+  const top = m === 'night' || m === 'fire' ? '#123a7a' : m === 'dusk' ? '#5a4a9a' : '#1fa3c9', bot = m === 'night' || m === 'fire' ? '#06163a' : m === 'dusk' ? '#2a2463' : '#0d6f9e';
+  const gr = g.createLinearGradient(0, y, 0, y + 1200); gr.addColorStop(0, top); gr.addColorStop(1, bot); g.fillStyle = gr; g.fillRect(x0, y, x1 - x0, 3000);
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 5; g.lineCap = 'round';
+  for (let j = 0; j < 9; j++) { const yy = y + 40 + j * j * 22, off = (t * 40 * (j + 1) * .3) % 160; for (let x = x0 - 160 + off + (j % 2) * 80; x < x1; x += 160) { g.beginPath(); g.moveTo(x, yy); g.quadraticCurveTo(x + 20, yy - 10, x + 40 + j * 3, yy); g.stroke() } }
+}
+function ground(y, c1, c2) { const gr = g.createLinearGradient(0, y, 0, y + 900); gr.addColorStop(0, c1); gr.addColorStop(1, c2); g.fillStyle = gr; g.fillRect(-1500, y, W + 3000, 3000) }
+function mountain(x, y, w, h, c = '#6f8f5a', snow = false) { P([[x - w / 2, y], [x - w * .12, y - h * .8], [x, y - h], [x + w * .2, y - h * .75], [x + w / 2, y]], c, 6); if (snow) P([[x - w * .08, y - h * .86], [x, y - h], [x + w * .1, y - h * .87], [x, y - h * .82]], '#fff', 0) }
+const NIGHTY = m => m === 'night' || m === 'fire';
+function building(x, y, w, h, m, k, burnT, t, seed) {        // a Lanka mansion: block, windows, golden dome; burnT ≥ 0 means it caught fire burnT s ago
+  const night = NIGHTY(m), body = night ? '#26255a' : m === 'dusk' ? '#c9844a' : '#f2c25a', dome = night ? '#3b3478' : '#e8a020';
+  RR(x - w / 2, y - h, w, h, 6, body, 5);
+  E(x, y - h, w * .42, w * .42 * .9, dome, 5); P([[x - 6, y - h - w * .38], [x + 6, y - h - w * .38], [x, y - h - w * .38 - 40]], '#ffd23f', 3);
+  const r = rng(seed); for (let i = 0; i < 3; i++) for (let j = 0; j < Math.floor(h / 70); j++) { RR(x - w / 2 + 14 + i * (w - 28) / 3 + 4, y - h + 20 + j * 70, (w - 28) / 3 - 10, 40, 10, night ? (r() < .6 ? '#ffcf5a' : '#1a1640') : '#7a3b16', 0) }
+  if (burnT >= 0) { const f = eout(burnT / .6); flame(x, y - h - 10, (120 + w * .6) * f, t, seed); embers(x, y - h, w, 400, t, seed + 9, 10) }
+}
+function lanka(baseY, s, m, t, burnStart = null, seed = 11, n = 9, burnAll = false) {   // a golden skyline; burnStart: time the burning sweeps from left to right
+  const r = rng(seed); let x = -60; const out = [];
+  for (let i = 0; i < n; i++) { const w = (110 + r() * 90) * s, h = (180 + r() * 380) * s; out.push([x + w / 2, w, h]); x += w * .92 }
+  const span = x; g.save(); g.translate((W - span) / 2 + 30, 0);
+  out.forEach(([bx, w, h], i) => { const bt = burnStart === null ? -1 : burnAll ? t - burnStart : t - burnStart - i * .12; building(bx, baseY, w, h, m, s, bt, t, seed + i) });
+  g.restore();
+}
+function asokaTree(x, y, s, m, t, seed = 1) {
+  g.save(); g.translate(x, y); g.scale(s, s);
+  P([[-30, 0], [-20, -260], [20, -260], [34, 0]], '#6b3d1f', 6); LN([[0, -230], [-110, -330]], 26, '#6b3d1f'); LN([[0, -240], [120, -340]], 26, '#6b3d1f');
+  const leaf = m === 'dusk' ? '#3f6a3a' : NIGHTY(m) ? '#1d3a3a' : '#3f9a4c', r = rng(seed);
+  [[-150, -380, 130], [0, -460, 160], [150, -390, 130], [-70, -330, 110], [80, -320, 110]].forEach(([a, b, rr]) => C(a, b, rr, leaf, 6));
+  for (let i = 0; i < 40; i++) { const a = r() * 6.28, d = r() * 200; C(Math.cos(a) * d * 1.3, -390 + Math.sin(a) * d * .6, 9 + r() * 6, m === 'dusk' ? '#e0502a' : NIGHTY(m) ? '#a0304a' : '#ff4a2a', 0) }
+  g.restore();
+}
+function hall(m, t, warm = 1) {           // Ravana's golden throne hall
+  const c = m === 'dusk' ? ['#5a2a3a', '#a8504a'] : ['#7a3a10', '#c9862a'];
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, c[0]); gr.addColorStop(1, c[1]); g.fillStyle = gr; g.fillRect(-1500, -1500, W + 3000, H + 3000);
+  if (m === 'dusk') { [[160, 380], [920, 380]].forEach(([x, y]) => { RR(x - 90, y, 180, 380, 90, '#ff8a6a', 6); glow(x, y + 300, 500, 'rgba(255,140,110,.45)') }) }
+  for (let i = -2; i <= 6; i++) { const x = i * 220 + 30; RR(x - 40, 200, 80, 1300, 10, '#e8b830', 6); RR(x - 60, 170, 120, 50, 8, '#c9902a', 6); RR(x - 60, 1480, 120, 50, 8, '#c9902a', 6) }
+  ground(1500, '#b87a2a', '#6a3a10'); for (let i = -6; i < 12; i++) LN([[i * 160, 1500], [i * 160 - 400 + (i - 3) * 40, 2100]], 4, 'rgba(0,0,0,.2)', 0);
+  RR(-1500, 1490, W + 3000, 16, 0, '#e8b830', 0);
+}
+function throne(x, y, s) { g.save(); g.translate(x, y); g.scale(s, s); RR(-200, -560, 400, 560, 40, '#e8b830', 6); E(0, -560, 200, 120, '#e8b830', 6); C(0, -600, 40, '#e8322a', 5); RR(-240, -140, 480, 140, 16, '#c9902a', 6); g.restore() }
+function street(m, t, burning = false) {
+  sky(m, t, false); const r = rng(8);
+  for (let i = -2; i < 9; i++) { const x = i * 190, h = 500 + r() * 400; building(x + 95, 1450, 180, h, m, 1, burning ? 99 : -1, t, 30 + i) }
+  ground(1440, m === 'dusk' ? '#9a5a4a' : '#c99a5a', '#5a3020');
+}
+function map(t, lt) {
+  g.fillStyle = '#f1dcaa'; g.fillRect(-500, -500, W + 1000, H + 1000);
+  g.strokeStyle = 'rgba(120,80,30,.25)'; g.lineWidth = 3; for (let i = 0; i < 20; i++) { g.beginPath(); g.moveTo(-100, i * 110); g.lineTo(W + 100, i * 110 + 40); g.stroke() }
+  g.fillStyle = '#9fd0d8'; g.fillRect(-500, 1000, W + 1000, 1500);
+  P([[-200, 300], [700, 250], [820, 600], [600, 900], [430, 1200], [330, 1060], [200, 900], [-200, 900]], '#d8b46a', 7);  // India's southern tip
+  E(640, 1560, 120, 170, '#d8b46a', 7, .3);                 // Lanka
+  txt('INDIA', 300, 600, 70, '#8a5a20'); txt('LANKA', 640, 1560, 50, '#8a5a20');
+  const k = eout(lt / .7); g.setLineDash([22, 18]); g.lineWidth = 10; g.strokeStyle = '#e8322a'; g.beginPath(); g.moveTo(430, 1190);
+  for (let i = 1; i <= 30 * k; i++) { const u = i / 30; g.lineTo(lerp(430, 620, u), lerp(1190, 1430, u) - Math.sin(u * Math.PI) * 220) } g.stroke(); g.setLineDash([]);
+  const n = Math.round(100 * k); RR(560, 1220, 420, 120, 26, '#e8322a', 7); txt(n + ' YOJANAS', 770, 1282, 62, '#fff');
+}
+
+/* ---------- faces and cast ---------- */
+function face(cx, ey, my, r, ex, t = 0) {
+  const dx = r * .4, er = r * .13; g.lineCap = 'round';
+  const stroke = (f, w = 6) => { g.beginPath(); f(); g.lineWidth = w; g.strokeStyle = OL; g.stroke() };
+  if (SIL) { if (ex === 'glow') { C(cx - dx, ey, er, '#ffd23f', 0); C(cx + dx, ey, er, '#ffd23f', 0) } return }
+  if (ex === 'shock') { C(cx - dx, ey, er * 2.2, '#fff', 5); C(cx + dx, ey, er * 2.2, '#fff', 5); C(cx - dx, ey, er * .8, OL, 0); C(cx + dx, ey, er * .8, OL, 0); E(cx, my + 4, r * .15, r * .2, '#5a1a10', 5); return }
+  if (ex === 'happy' || ex === 'closed') { [-1, 1].forEach(s => stroke(() => g.arc(cx + s * dx, ey + (ex === 'closed' ? -er : er), er * 1.5, ex === 'closed' ? .2 : Math.PI + .2, ex === 'closed' ? Math.PI - .2 : -.2))) }
+  else if (ex === 'deadpan' || ex === 'smug') { [-1, 1].forEach(s => { C(cx + s * dx, ey + er * .3, er, OL, 0); stroke(() => { g.moveTo(cx + s * dx - er * 1.8, ey - er * .3); g.lineTo(cx + s * dx + er * 1.8, ey - er * .3) }) }) }
+  else { C(cx - dx, ey, er, OL, 0); C(cx + dx, ey, er, OL, 0) }
+  if (ex === 'angry') [-1, 1].forEach(s => stroke(() => { g.moveTo(cx + s * dx * 1.6, ey - er * 3); g.lineTo(cx + s * dx * .4, ey - er * 1.6) }, 8));
+  if (ex === 'worried' || ex === 'sad') [-1, 1].forEach(s => stroke(() => { g.moveTo(cx + s * dx * 1.6, ey - er * 1.8); g.lineTo(cx + s * dx * .4, ey - er * 3) }, 6));
+  const m = { neutral: () => { g.moveTo(cx - r * .15, my); g.lineTo(cx + r * .15, my) }, deadpan: () => { g.moveTo(cx - r * .2, my); g.lineTo(cx + r * .2, my) },
+    happy: () => g.arc(cx, my - r * .08, r * .25, .3, Math.PI - .3), closed: () => g.arc(cx, my - r * .06, r * .16, .4, Math.PI - .4),
+    smug: () => { g.moveTo(cx - r * .2, my + 2); g.quadraticCurveTo(cx + r * .1, my + r * .1, cx + r * .3, my - r * .1) },
+    angry: () => { g.moveTo(cx - r * .25, my + r * .06); g.quadraticCurveTo(cx, my - r * .1, cx + r * .25, my + r * .06) },
+    sad: () => g.arc(cx, my + r * .15, r * .18, Math.PI + .5, -.5), worried: () => { g.moveTo(cx - r * .25, my); g.quadraticCurveTo(cx - r * .1, my - r * .08, cx, my); g.quadraticCurveTo(cx + r * .1, my + r * .08, cx + r * .25, my) } }[ex];
+  if (m) stroke(m);
+  if (ex === 'worried') { const y = ey - r * .4 + (t * 60 % 30); P([[cx + r * .9, y - 26], [cx + r * .78, y + 6], [cx + r * 1.02, y + 6]], '#8fd3ff', 3) }
+}
+const MON = '#e0702a', MONL = '#f6c890', MONM = '#fbe0b4';
+function hanuman(x, y, s, o = {}) {
+  const t = o.t || 0; g.save(); g.translate(x, y); g.scale(s * (o.flip ? -1 : 1), s * (o.sq || 1)); if (o.rot) g.rotate(o.rot);
+  const tl = o.tail || [[-40, -150], [-230, -120], [-280, -360], [-170, -440 + Math.sin(t * 3) * 15]];
+  BZ(tl, 26, MON);
+  if (o.rags) { const n = Math.floor(14 * o.rags); for (let i = 0; i < n; i++) { const k = .35 + i * .046, a = bzAt(tl, k), b = bzAt(tl, k + .02); const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2; LN([[a[0] - Math.cos(ang) * 22, a[1] - Math.sin(ang) * 22], [a[0] + Math.cos(ang) * 22, a[1] + Math.sin(ang) * 22]], 13, o.oil ? '#c9a45a' : '#efe3c4', 3) } }
+  if (o.ropes) LN([[-60, -240], [60, -210]], 8, '#c9a06a', 3);
+  const leg = o.pose === 'crouch' ? [[[-35, -120], [-95, -70], [-70, 0]], [[35, -120], [95, -70], [70, 0]]] : o.pose === 'fly' ? [[[-30, -120], [-40, -40], [-100, 10]], [[30, -120], [50, -50], [10, 10]]] : [[[-32, -120], [-42, -50], [-44, 0]], [[32, -120], [42, -50], [44, 0]]];
+  leg.forEach(l => { LN(l, 34, MON); E(l[2][0] + (l[2][0] < 0 ? -12 : 12), l[2][1], 32, 16, MON, 5) });
+  P([[-80, -190], [80, -190], [92, -110], [10, -120], [0, -95], [-10, -120], [-92, -110]], '#d9281e', 6); RR(-80, -195, 160, 16, 6, '#ffd23f', 4);
+  E(0, -255, 82, 92, MON); E(0, -240, 54, 64, MONL, 0);
+  const A = { down: [[[-70, -300], [-100, -220], [-92, -160]], [[70, -300], [100, -220], [92, -160]]], fold: [[[-72, -300], [-60, -230], [50, -238]], [[72, -300], [55, -248], [-50, -252]]],
+    up: [[[-70, -300], [-100, -220], [-92, -160]], [[70, -300], [130, -360], [140, -450]]], lift: [[[-70, -300], [-130, -400], [-100, -500]], [[70, -300], [130, -400], [100, -500]]],
+    flex: [[[-70, -300], [-150, -310], [-140, -400]], [[70, -300], [150, -310], [140, -400]]], fwd: [[[-70, -300], [-160, -320], [-240, -330]], [[70, -300], [10, -320], [-80, -330]]],
+    hip: [[[-70, -300], [-120, -240], [-70, -190]], [[70, -300], [120, -240], [70, -190]]], clip: [[[-70, -300], [-60, -220], [20, -250]], [[70, -300], [140, -330], [150, -420]]],
+    bound: [[[-70, -300], [-75, -230], [-40, -200]], [[70, -300], [75, -230], [40, -200]]] }[o.arms || 'down'];
+  if (o.arms === 'clip') { g.save(); g.translate(20, -260); g.rotate(-.2); RR(-60, -80, 120, 150, 10, '#b5763a', 5); RR(-48, -60, 96, 120, 4, '#fff', 0); for (let i = 0; i < 4; i++) RR(-38, -45 + i * 26, 76, 8, 3, '#bbb', 0); g.restore() }
+  A.forEach(a => { LN(a, 30, MON); C(a[2][0], a[2][1], 20, MON, 5) });
+  if (o.arms === 'up') LN([[140, -455], [142, -500]], 12, MON, 4);
+  if (o.gada) { LN([[92, -160], [140, -40]], 14, '#c9902a', 4); C(150, -20, 44, '#e8b830', 6) }
+  if (o.ropes) { LN([[-90, -270], [90, -250]], 9, '#c9a06a', 3); LN([[-90, -220], [90, -205]], 9, '#c9a06a', 3) }
+  if (o.cords) { g.globalAlpha = o.cords; [[-110, -320], [-100, -260], [-95, -200]].forEach(([a, b], i) => { g.save(); g.shadowColor = '#bfe6ff'; g.shadowBlur = 30; LN([[a, b], [-a, b + 18]], 12, '#e8f6ff', 0); g.restore() }); g.globalAlpha = 1 }
+  // head
+  const hy = -400 + (o.nod ? Math.sin(clamp(o.nod) * Math.PI) * 24 : 0);
+  C(-72, hy, 24, MON); C(72, hy, 24, MON); C(-72, hy, 12, MONL, 0); C(72, hy, 12, MONL, 0);
+  C(0, hy, 74, MON); E(0, hy + 8, 56, 54, MONL, 0); E(0, hy + 38, 42, 28, MONM, 4);
+  if (o.fur) { for (let i = 0; i < 7; i++) { const a = -2.6 + i * .37; LN([[Math.cos(a) * 70, hy + Math.sin(a) * 70], [Math.cos(a) * (88 + 8 * Math.sin(t * 9 + i)), hy + Math.sin(a) * (88 + 8 * Math.sin(t * 9 + i)) - 4]], 10, MON, 3) } }
+  P([[-46, hy - 58], [46, hy - 58], [38, hy - 92], [0, hy - 122], [-38, hy - 92]], '#ffcc33', 5); C(0, hy - 80, 11, '#e8322a', 3);
+  face(0, hy - 4, hy + 38, 60, o.ex || 'neutral', t);
+  g.restore();
+  if (o.fire) { const tip = tl[3], a = Math.cos(o.rot || 0), b = Math.sin(o.rot || 0), sx = s * (o.flip ? -1 : 1), sy = s * (o.sq || 1); const px = x + (tip[0] * a - tip[1] * b) * sx, py = y + (tip[0] * b + tip[1] * a) * sy; flame(px, py + 30 * s, 220 * s * o.fire, t, 5, o.cool); if (!o.cool) embers(px, py, 120 * s, 420 * s, t, 6, 14) }
+}
+const RSKIN = '#4a6bb5';
+function rhead(x, y, r, ex, t, jaw = 0) {
+  C(x, y, r, RSKIN, 5); face(x, y - r * .05, y + r * .45, r * .85, ex, t);
+  if (!SIL) { LN([[x - r * .45, y + r * .3], [x - r * .05, y + r * .22]], 6, '#111', 0); LN([[x + r * .45, y + r * .3], [x + r * .05, y + r * .22]], 6, '#111', 0) }
+  if (jaw) E(x, y + r * .55 + jaw * r * .4, r * .22, r * .28 * (1 + jaw), '#3a0a10', 4);
+  P([[x - r * .7, y - r * .6], [x + r * .7, y - r * .6], [x + r * .55, y - r * 1.25], [x, y - r * 1.5], [x - r * .55, y - r * 1.25]], '#ffcc33', 4); C(x, y - r * .95, r * .12, '#2ad1a8', 2);
+}
+function ravana(x, y, s, o = {}) {
+  const t = o.t || 0; g.save(); g.translate(x, y); g.scale(s, s);
+  P([[-190, -470], [190, -470], [250, 0], [-250, 0]], '#5b2a86'); P([[-60, -470], [60, -470], [40, 0], [-40, 0]], '#e8b830', 5);
+  const arms = o.arms || 'rest';
+  if (arms === 'point') { for (let i = 0; i < 5; i++) { const yy = -420 + i * 40; LN([[150, yy], [280, yy - 40 + i * 6], [400, yy - 60 + i * 12]], 26, RSKIN, 5); LN([[400, yy - 60 + i * 12], [450, yy - 70 + i * 13]], 10, RSKIN, 3) } }
+  else if (arms === 'wave') { const a = Math.sin(t * 10) * .25; LN([[170, -430], [260, -330], [300 + a * 80, -440]], 30, RSKIN, 5); C(300 + a * 80, -450, 24, RSKIN, 5); LN([[-170, -430], [-230, -300], [-140, -220]], 30, RSKIN, 5) }
+  else { LN([[170, -430], [230, -300], [140, -220]], 30, RSKIN, 5); LN([[-170, -430], [-230, -300], [-140, -220]], 30, RSKIN, 5) }
+  const off = [-4, -3, -2, -1, 1, 2, 3, 4, 5], spread = o.spread || 72;
+  off.sort((a, b) => Math.abs(b) - Math.abs(a)).forEach(k => { const turn = o.turn ? Math.sin(clamp(o.turn - Math.abs(k) * .04) * Math.PI) * 30 : 0; rhead(k * spread - 35 + turn, -545 - (5 - Math.abs(k)) * 6, 50, o.ex || 'smug', t, o.jaw || 0) });
+  rhead(0, -570, 66, o.ex || 'smug', t, o.jaw || 0);
+  g.restore();
+}
+function sita(x, y, s, o = {}) {
+  const t = o.t || 0; g.save(); g.translate(x, y); g.scale(s * (o.flip ? -1 : 1), s);
+  E(0, -110, 135, 115, '#f2b705'); P([[-130, -60], [130, -60], [140, -10], [-140, -10]], '#d9281e', 0); E(0, -230, 80, 90, '#f2b705');
+  BZ([[-60, -300], [-120, -220], [-120, -120], [-80, -60]], 22, '#d9281e', 0);
+  if (o.pray) { LN([[-60, -280], [-50, -220], [0, -250]], 24, '#e8b48a'); LN([[60, -280], [50, -220], [0, -250]], 24, '#e8b48a'); P([[-12, -250], [12, -250], [0, -310]], '#e8b48a', 4) }
+  else if (o.give) { LN([[60, -280], [130, -250], [200, -270]], 24, '#e8b48a'); C(205, -275, 18, '#e8b48a', 4); C(215, -300, 20, '#2ad1a8', 4); glow(215, -300, 80, 'rgba(160,255,230,.8)') }
+  else if (o.palm) { LN([[60, -280], [110, -220], [160, -230]], 24, '#e8b48a') }
+  else { LN([[-60, -280], [-70, -200], [-20, -170]], 24, '#e8b48a'); LN([[60, -280], [70, -200], [20, -170]], 24, '#e8b48a') }
+  C(30, -390, 38, '#1a1020'); C(0, -360, 62, '#e8b48a'); BZ([[-64, -360], [-60, -440], [60, -440], [64, -360]], 26, '#1a1020', 0);
+  g.beginPath(); g.arc(0, -360, 64, Math.PI * 1.05, Math.PI * 1.95); g.lineWidth = 22; g.strokeStyle = '#1a1020'; g.stroke();
+  C(0, -392, 6, '#e8322a', 0); face(0, -355, -322, 52, o.ex || 'sad', t);
+  g.restore();
+}
+function guard(x, y, s, o = {}) {
+  const t = o.t || 0; g.save(); g.translate(x, y); if (o.rot) g.rotate(o.rot); g.scale(s * (o.flip ? -1 : 1), s); const sk = o.skin || '#6aa84f';
+  LN([[-30, -110], [-34, 0]], 30, sk); LN([[30, -110], [34, 0]], 30, sk);
+  if (o.spear !== false) { LN([[90, -20], [90, -420]], 10, '#7a4a20', 4); P([[78, -420], [102, -420], [90, -470]], '#cfd6e0', 4) }
+  E(0, -200, 78, 90, sk); RR(-70, -150, 140, 50, 10, o.cloth || '#8a1a2a', 5);
+  LN([[60, -250], [90, -180], [90, -140]], 24, sk); LN([[-60, -250], [-90, -170], [-60, -120]], 24, sk);
+  P([[-44, -360], [-30, -400], [-20, -350]], '#f5ecd8', 4); P([[44, -360], [30, -400], [20, -350]], '#f5ecd8', 4);
+  C(0, -320, 62, sk); face(0, -330, -292, 52, o.ex || 'angry', t);
+  if (!SIL) { P([[-20, -296], [-12, -276], [-4, -296]], '#fff', 2); P([[20, -296], [12, -276], [4, -296]], '#fff', 2) }
+  if (o.zzz) for (let i = 0; i < 3; i++) { const k = (t * .6 + i / 3) % 1; g.globalAlpha = 1 - k; txt('z', 70 + k * 80, -390 - k * 160, 40 + i * 10, '#fff', OL, 8); g.globalAlpha = 1 }
+  g.restore();
+}
+function indrajit(x, y, s, o = {}) {
+  const t = o.t || 0, pull = o.pull || 0; g.save(); g.translate(x, y); g.scale(s, s);
+  LN([[-30, -120], [-60, 0]], 32, '#3b5aa0'); LN([[30, -120], [60, 0]], 32, '#3b5aa0');
+  E(0, -220, 80, 100, '#8a1a2a'); P([[-60, -260], [60, -260], [40, -170], [-40, -170]], '#e8b830', 5);
+  const sx = 230, bx = 130 - pull * 120;
+  BZ([[sx, -470], [330, -360], [330, -180], [sx, -70]], 12, '#6b3d1f');
+  g.beginPath(); g.moveTo(sx, -470); g.lineTo(bx, -270); g.lineTo(sx, -70); g.lineWidth = 3; g.strokeStyle = '#eee'; g.stroke();
+  LN([[60, -300], [180, -280], [310, -275]], 26, '#3b5aa0'); LN([[-50, -300], [40, -280], [bx, -270]], 26, '#3b5aa0');
+  if (o.arrow) { const ax = o.arrow > 0 ? bx + o.arrow * 1400 : bx; g.save(); g.shadowColor = '#fff4b0'; g.shadowBlur = 40; LN([[ax, -270], [ax + 260, -270]], 10, '#fff8d0', 0); P([[ax + 260, -290], [ax + 260, -250], [ax + 310, -270]], '#fff8d0', 0); g.restore(); glow(ax + 260, -270, 160, 'rgba(255,240,170,.8)') }
+  C(0, -370, 62, '#4a6bb5'); face(0, -375, -340, 52, o.ex || 'angry', t);
+  P([[-46, -420], [46, -420], [36, -460], [0, -490], [-36, -460]], '#ffcc33', 5);
+  g.restore();
+}
+function vib(x, y, s, o = {}) {
+  const t = o.t || 0; g.save(); g.translate(x, y); g.scale(s * (o.flip ? -1 : 1), s); const sk = '#5aa39a';
+  P([[-100, -330], [100, -330], [140, 0], [-140, 0]], '#f5ecd8'); BZ([[-90, -320], [-20, -220], [40, -120], [120, -20]], 26, '#ff9a2a', 0);
+  if (o.hand) { LN([[80, -310], [150, -380], [160, -470]], 26, sk); C(160, -480, 24, sk, 5) } else LN([[80, -310], [110, -220], [70, -160]], 26, sk);
+  LN([[-80, -310], [-110, -220], [-70, -160]], 26, sk);
+  C(0, -400, 66, sk); P([[-50, -370], [50, -370], [0, -270]], '#f5f5f5', 5);
+  RR(-40, -470, 80, 26, 10, '#ffcc33', 4); P([[-6, -440], [6, -440], [0, -400]], '#fff', 0); RR(-3, -440, 6, 30, 2, '#e8322a', 0);
+  face(0, -410, -372, 52, o.ex || 'neutral', t);
+  g.restore();
+}
+function agni(x, y, s, t, k) {           // a lamp whose flame has a face, bowing, then turning pale blue
+  g.save(); g.translate(x, y); g.scale(s, s);
+  E(0, 0, 150, 50, '#c9862a'); P([[-150, 0], [150, 0], [90, 110], [-90, 110]], '#a5651a');
+  const cool = k > .5; g.save(); g.translate(0, -10); g.rotate(Math.sin(clamp(k * 2) * Math.PI) * .35); flame(0, 0, 420, t, 2, cool);
+  face(0, -150, -100, 60, cool ? 'closed' : 'happy', t); g.restore(); g.restore();
+}
+function hand(x, y, s) { g.save(); g.translate(x, y); g.scale(s, s); E(0, 0, 220, 150, '#e8b48a'); [[-200, -40], [-130, -140], [-30, -170], [80, -150]].forEach(([a, b], i) => LN([[a * .6, b * .3], [a, b]], 70, '#e8b48a')); LN([[180, 40], [290, -60]], 70, '#e8b48a'); g.restore() }
+
+/* ---------- the shots: [start, end, draw(lt, d, t), caption, banner, narration, mood] ---------- */
+const VAL = 'Sundara Kanda · Valmiki Ramayana';
+const S = [];
+const shot = (a, b, f, cap, ban, nar) => S.push({ a, b, f, cap, ban, nar });
+
+shot(0, 1.5, (lt, d, t) => { sky('fire', t, false); lanka(1500, 1.1, 'night', t, -9, 11, 9, true); g.fillStyle = 'rgba(4,6,20,.5)'; g.fillRect(0, 0, W, H);
+  const x = lerp(-300, 900, eout(lt / d)); g.save(); cam(540, 960, 1.6); BZ([[x - 900, 1300], [x - 500, 1000], [x - 200, 1150], [x, 900]], 60, MON); flame(x, 930, 380, t, 1); embers(x, 900, 300, 700, t, 3, 40); g.restore() },
+  'RULE *ONE*', null, 'Rule one of war:');
+shot(1.5, 3.5, (lt, d, t) => { const ft = 1.5 + Math.min(lt, 1.1); sky('fire', ft); g.save(); cam(540, 960, lerp(1.05, 1.15, ease(lt / 1.1)));
+  lanka(1500, 1.25, 'night', ft, -9, 11, 9, true); SIL = true; hanuman(560, 1080, .9, { t: ft, arms: 'hip', fire: 1, ex: 'glow' }); SIL = false; flame(395, 640, 0, ft); g.restore();
+  if (lt > 1.1) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(0, 0, W, H); g.lineWidth = 24; g.strokeStyle = '#fff'; g.strokeRect(40, 40, W - 80, H - 80) } },
+  'NEVER. *EVER.*', null, 'never set fire to the monkey.');
+shot(3.5, 6, (lt, d, t) => { g.fillStyle = '#ff9a1a'; g.fillRect(0, 0, W, H); g.save(); g.translate(540, 900); g.rotate(t * .2); for (let i = 0; i < 16; i++) { g.rotate(Math.PI / 8); g.fillStyle = i % 2 ? '#ffb43a' : '#ff8a1a'; g.beginPath(); g.moveTo(0, 0); g.lineTo(-180, -1600); g.lineTo(180, -1600); g.fill() } g.restore();
+  hanuman(540, 1500, 1.15 * back(lt / .5), { t, arms: 'hip', ex: 'happy', gada: true });
+  const k = back((lt - .15) / .5); g.save(); g.translate(540, 470); g.scale(k, k); g.rotate(-.04); txt('HANUMAN', 0, -120, 150, '#fff', OL, 26); txt('BURNS LANKA', 0, 30, 118, '#ffe04a', OL, 24); g.restore();
+  RR(330, 610, 420, 90, 45, '#e8322a', 7); txt('in 100 seconds', 540, 655, 54, '#fff') },
+  '100 *SECONDS*', null, "Here's Hanuman burning Lanka, in 100 seconds.");
+shot(6, 7.5, (lt, d, t) => { sky('day', t); clouds(t, 'day', -260, 4); g.save(); cam(540, 1000, 1); const x = lerp(380, 640, lt / d), y = 1160 + Math.sin(t * 3) * 14;
+  ravana(x, y, 1, { t, ex: 'smug', arms: 'wave' }); P([[x - 400, y - 60], [x + 400, y - 60], [x + 330, y + 140], [x - 330, y + 140]], '#e8b830'); for (let i = -3; i <= 3; i++) C(x + i * 100, y + 40, 22, '#e8322a', 4);
+  cloud(x - 380, y + 170, .9); cloud(x + 320, y + 170, .9); g.restore() },
+  'TEN *HEADS*', null, 'Ravana, the ten-headed king,');
+shot(7.5, 8.5, (lt, d, t) => { sky('day', t); clouds(t, 'day', -500, 9); g.save(); cam(540, 1000, 1.6); sita(560, 1180, 1, { t, ex: 'worried', flip: true, palm: true }); P([[0, 1120], [W, 1120], [W, 1400], [0, 1400]], '#e8b830'); g.restore() },
+  'SITA *TAKEN*', null, 'has kidnapped Sita.');
+shot(8.5, 10, (lt, d, t) => { sky('day', t); clouds(t, 'day', 20, 6, 300, 4); sea(1450, 'day', t); g.save(); shake(t, lt > .8 ? 10 : 2); cam(540, 1050, 1.1);
+  mountain(540, 1600, 1500, 700, '#7a9a5a', true); hanuman(540, 960, .95, { t, pose: 'crouch', arms: 'down', ex: 'angry', sq: lerp(1, .85, ease(lt / d)) });
+  if (lt > .5) { g.lineWidth = 8; g.strokeStyle = OL; g.beginPath(); g.moveTo(400, 975); g.lineTo(350, 1060); g.lineTo(380, 1120); g.moveTo(680, 975); g.lineTo(730, 1050); g.lineTo(700, 1130); g.stroke() } g.restore() },
+  'DEEP *CROUCH*', 'THE LEAP', 'Hanuman crouches on a mountain');
+shot(10, 11.5, (lt, d, t) => { sky('day', t); sea(1200, 'day', t); mountain(80, 1240, 500, 300, '#7a9a5a'); g.save(); g.globalAlpha = .7; lanka(1205, .25, 'day', t); g.restore();
+  const k = lt / d, x = lerp(140, 900, k), y = 900 - Math.sin(k * Math.PI) * 520; g.strokeStyle = 'rgba(255,255,255,.7)'; g.lineWidth = 10; g.setLineDash([2, 26]); g.beginPath(); for (let i = 0; i <= 20; i++) { const u = i / 20 * k; g.lineTo(lerp(140, 900, u), 900 - Math.sin(u * Math.PI) * 520) } g.stroke(); g.setLineDash([]);
+  hanuman(x, y, .32, { t, pose: 'fly', arms: 'fwd', ex: 'happy', rot: 1.2 }) },
+  'OCEAN *JUMP*', 'THE LEAP', 'and jumps the ocean.');
+shot(11.5, 12.5, (lt, d, t) => map(t, lt), '100 *YOJANAS*', null, 'A hundred yojanas.');
+shot(12.5, 14, (lt, d, t) => { sky('day', t); g.save(); for (let i = 0; i < 18; i++) { const r = rng(i), y = r() * H, x = ((r() * 2000 - t * 2600) % 1400 + 1400) % 1400 - 200; LN([[x, y], [x + 260, y]], 8, 'rgba(255,255,255,.8)', 0) } clouds(t, 'day', -1400, 12, 300, 4);
+  hanuman(540, 1300 + Math.sin(t * 4) * 18, 1.05, { t, pose: 'fly', arms: 'fold', ex: 'deadpan', rot: -.08, tail: [[-40, -150], [-260, -140], [-420, -200], [-560, -160]] });
+  [['NO BOAT', 0, 380], ['NO LUGGAGE', .7, 560]].forEach(([s, t0, y]) => { const k = back((lt - t0) / .25); if (k <= 0) return; g.save(); g.translate(540, y); g.scale(k, k); g.rotate(-.06); RR(-260, -60, 520, 120, 20, '#fff', 7); txt(s, 0, 0, 70, OL); if (lt - t0 > .35) LN([[-230, 20], [230, -20]], 14, '#e8322a', 0); g.restore() }); g.restore() },
+  'TRAVELLING *LIGHT*', null, 'No boat. No luggage.');
+shot(14, 15.5, (lt, d, t) => { sky('gold', t); g.save(); cam(540, 1000, 1); lanka(1350, .9, 'day', t); ground(1350, '#8a6a3a', '#5a3a1a'); P([[-200, 1350], [600, 1350], [500, 1250], [-200, 1250]], '#7a5a30', 6);
+  const k = lt < .6 ? 1 : lerp(1, .18, eout((lt - .6) / .25)); hanuman(300, 1250, .85 * k, { t, arms: 'hip', ex: lt < .6 ? 'smug' : 'happy' });
+  if (lt > .6 && lt < 1.2) { const p = (lt - .6) / .6; g.globalAlpha = 1 - p; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; C(300 + Math.cos(a) * 160 * p, 1100 + Math.sin(a) * 160 * p, 60 * (1 - p) + 20, '#fff', 0) } g.globalAlpha = 1 } g.restore() },
+  'CAT *SIZE*', null, 'In Lanka he shrinks to cat size');
+shot(15.5, 17, (lt, d, t) => { const i = Math.min(2, Math.floor(lt / .5)), l = lt - i * .5; g.fillStyle = ['#5a2a0a', '#6a3a12', '#4a220a'][i]; g.fillRect(0, 0, W, H);
+  for (let j = 0; j < 3; j++) { const x = 180 + j * 360; glow(x, 500, 380, 'rgba(255,190,80,.6)'); LN([[x, 300], [x, 470]], 6, '#c9902a', 0); E(x, 500, 40, 18, '#c9902a', 4); flame(x, 490, 70, t, j) }
+  ground(1350, '#7a4a1a', '#3a1a08'); guard(300 + i * 80, 1360, .9, { t, ex: 'closed', zzz: true, spear: false }); guard(820 - i * 60, 1360, .9, { t, ex: 'closed', zzz: true, spear: false, flip: true });
+  const x = lerp(150, 950, (lt % .5) / .5); hanuman(x, 1360 + Math.abs(Math.sin(t * 14)) * -10, .28, { t, arms: 'hip', ex: 'worried', flip: i === 1 }) },
+  'SEARCH *MODE*', null, 'and searches.');
+shot(17, 19, (lt, d, t) => { sky('day', t); g.save(); cam(540, 1000, lerp(1.15, 1, ease(lt / d))); ground(1300, '#5aa04a', '#2a6a2a'); asokaTree(200, 1350, 1.2, 'day', t, 2); asokaTree(900, 1330, 1, 'day', t, 5); asokaTree(560, 1280, 1.5, 'day', t, 3);
+  sita(560, 1400, 1, { t, ex: 'sad' }); g.restore() }, 'FOUND *HER*', 'ASHOKA VATIKA', 'He finds Sita in the Ashoka grove,');
+shot(19, 21, (lt, d, t) => { sky('day', t); g.save(); cam(540, 1050, lerp(1, .72, ease(lt / d))); ground(1300, '#5aa04a', '#2a6a2a'); asokaTree(560, 1280, 1.5, 'day', t, 3);
+  hanuman(700, 640, .16, { t, arms: 'hip', ex: 'worried' }); sita(560, 1400, .8, { t, ex: 'sad' });
+  [[150, 1500, .8], [930, 1500, .8], [60, 1700, .9], [1020, 1700, .9], [330, 1800, 1], [790, 1800, 1], [-200, 1450, .7], [1280, 1450, .7]].forEach(([x, y, s], i) => guard(x, y, s, { t, flip: x > 540, ex: i % 2 ? 'angry' : 'smug' })); g.restore() },
+  'HEAVY *SECURITY*', 'ASHOKA VATIKA', 'ringed by demon guards.');
+shot(21, 22.5, (lt, d, t) => { g.fillStyle = '#7ec870'; g.fillRect(0, 0, W, H); glow(540, 900, 900, 'rgba(255,250,210,.7)'); hand(560, 1250, 1.4);
+  const y = lerp(300, 1110, eout(lt / .45)); C(560, y, 70, null, 0); g.beginPath(); g.arc(560, y, 60, 0, 7); g.lineWidth = 26; g.strokeStyle = '#ffcc33'; g.stroke(); g.lineWidth = 5; g.strokeStyle = OL; g.beginPath(); g.arc(560, y, 74, 0, 7); g.stroke(); g.beginPath(); g.arc(560, y, 47, 0, 7); g.stroke(); RR(530, y - 100, 60, 40, 10, '#2a60e8', 5);
+  if (lt > .45) { const k = (lt - .45) / 1; for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28; LN([[560 + Math.cos(a) * 110, y + Math.sin(a) * 110], [560 + Math.cos(a) * (130 + 80 * k), y + Math.sin(a) * (130 + 80 * k)]], 10, '#fff', 0) } }
+  txt('RAMA', 560, y + 4, 24, '#7a4a10', OL, 0) },
+  "RAMA'S *RING*", null, "He gives her Rama's ring.");
+shot(22.5, 24, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); asokaTree(140, 1300, 1.1, 'day', t, 7); g.save(); cam(540, 1050, 1.15); sita(330, 1420, 1, { t, ex: 'happy', give: true }); hanuman(820, 1420, .72, { t, arms: 'fwd', flip: true, ex: 'shock' }); g.restore() },
+  'HAIR *JEWEL*', null, 'She gives him her hair jewel.');
+shot(24, 26, (lt, d, t) => { g.fillStyle = '#ffe9a6'; g.fillRect(0, 0, W, H); g.save(); shake(t, lt > .5 && lt < .75 ? 14 : 0); hanuman(520, 1600, 1.15, { t, arms: 'clip', ex: lt > .5 ? 'smug' : 'neutral' });
+  if (lt > .5) { const k = back((lt - .5) / .2), s = lerp(2.4, 1, clamp((lt - .5) / .12)); g.save(); g.translate(540, 520); g.rotate(-.12); g.scale(s, s); g.globalAlpha = clamp((lt - .5) / .08); g.lineWidth = 16; g.strokeStyle = '#d9281e'; g.strokeRect(-380, -110, 760, 220); txt('DELIVERED ✓', 0, 0, 104, '#d9281e'); g.restore(); g.globalAlpha = 1 } g.restore() },
+  'SIGNED, *DELIVERED*', null, 'Proof of delivery.');
+shot(26, 27.5, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); g.save(); shake(t, 6); const k = ease(lt / d);
+  g.save(); g.translate(880, 1320); g.rotate(-k * 1.4); asokaTree(0, 0, .9, 'day', t, 8); g.restore();
+  g.save(); g.translate(400, 1280 - k * 520); g.rotate(Math.PI + Math.sin(t * 6) * .1); asokaTree(0, 360, .8, 'day', t, 9); g.restore();
+  hanuman(400, 1450, .95, { t, arms: 'lift', ex: 'happy' }); for (let i = 0; i < 6; i++) C(380 + i * 60, 1300 + Math.sin(i) * 20, 30 + i * 4, '#9a7a4a', 0); g.restore() },
+  'GARDEN *GONE*', null, 'Then he flattens the garden.');
+shot(27.5, 28.5, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); hanuman(260, 1500, .9, { t, arms: 'fwd', ex: 'angry' });
+  [[600, 1450, -1], [760, 1500, .4], [900, 1440, 1.1]].forEach(([x, y, a], i) => { const k = eout((lt - i * .08) / .7); guard(x + k * 700, y - k * 900 - Math.sin(k * 3) * 100, .7, { t, rot: k * 6 * a, ex: 'shock' }) }) },
+  'GUARDS *GONE*', null, 'And the guards.');
+shot(28.5, 30, (lt, d, t) => { sky('day', t); ground(1300, '#c9a06a', '#8a6a3a'); const x = lerp(300, 1250, ease(lt / d)); smoke(300, 1350, .6, t, 4, .3);
+  g.save(); g.translate(x, 1240); g.rotate(lt * 6); C(0, 0, 150, '#e8b830', 10); for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); LN([[0, 0], [0, 140]], 14, '#a5651a', 4) } C(0, 0, 36, '#a5651a', 6); g.restore() },
+  'PRINCE *GONE*', null, 'And a prince.');
+shot(30, 32, (lt, d, t) => { sky('day', t); g.fillStyle = 'rgba(40,30,80,.35)'; g.fillRect(0, 0, W, H); clouds(t, 'day', -40, 14); g.save(); cam(540, 1050, 1.1);
+  cloud(420, 1360, 2.2, '#e8e8f8'); indrajit(400, 1250, 1, { t, pull: ease(lt / 1.4), arrow: lt > 1.6 ? (lt - 1.6) * 2.5 : -1 });
+  if (lt < 1.6) { glow(450, 980, 220 * (lt / 1.6), 'rgba(255,240,170,.9)'); txt('☸', 450, 980, 90 * (lt / 1.6), '#fff8d0') } g.restore() },
+  'INDRAJIT *FIRES*', 'THE BRAHMASTRA', "Ravana's son Indrajit fires the Brahmastra,");
+shot(32, 33.5, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); g.save(); shake(t, lt < .3 ? 14 : 0); const k = eout(lt / .4);
+  hanuman(760, lerp(1500, 1250, k), 1, { t, rot: k * -1.35, arms: 'bound', ex: 'shock', cords: 1 }); g.restore() },
+  'DIVINE *KNOT*', 'THE BRAHMASTRA', "Brahma's own weapon.");
+shot(33.5, 35, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); g.save(); cam(540, 1150, 1.25); hanuman(540, 1450, 1, { t, arms: 'flex', ex: 'angry', cords: 1 - ease(lt / d) * .6, sq: 1 + Math.sin(t * 20) * .02 }); g.restore() },
+  'COULD *ESCAPE*', null, 'Hanuman could shrug it off.');
+shot(35, 36, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); g.save(); cam(540, 1150, 1.25); const k = ease((lt - .35) / .5); hanuman(lerp(540, 760, k), lerp(1450, 1250, k), 1, { t, arms: 'bound', ex: 'deadpan', cords: .7, rot: -k * 1.35 }); g.restore() },
+  'DOESN\'T *BOTHER*', null, "He doesn't.");
+shot(36, 37.5, (lt, d, t) => { sky('day', t); ground(1300, '#5aa04a', '#2a6a2a'); hanuman(560, 1260, .75, { t, arms: 'bound', ex: 'smug', cords: .7, rot: -1.35 });
+  [[520, 1180, 30], [600, 1080, 45]].forEach(([x, y, r]) => C(x, y, r, '#fff', 6)); E(640, 700, 360, 300, '#fff', 7);
+  RR(450, 520, 380, 360, 20, '#fff', 6); RR(450, 520, 380, 90, 20, '#e8322a', 6); txt('TODAY', 640, 565, 50, '#fff'); txt('MEET', 640, 680, 62, OL); txt('RAVANA', 640, 760, 62, OL);
+  const k = ease((lt - .3) / .6); g.beginPath(); g.ellipse(640, 720, 180, 110, -.1, 0, k * 6.4); g.lineWidth = 12; g.strokeStyle = '#e8322a'; g.stroke() },
+  'BOOKED *MEETING*', null, 'He wants a meeting.');
+shot(37.5, 39, (lt, d, t) => { hall('day', t); throne(540, 1500, .9); const x = lerp(330, 640, lt / d);
+  hanuman(x - 120, 1330, .7, { t, rot: -1.3, ex: 'deadpan', ropes: true }); LN([[x + 60, 1220], [x + 230, 1200]], 10, '#c9a06a', 3); guard(x + 290, 1560, .75, { t, spear: false, ex: 'angry' }); guard(x + 460, 1640, .75, { t, ex: 'smug' }) },
+  'ROYAL *COURT*', "RAVANA'S COURT", 'Dragged into court,');
+shot(39, 40.5, (lt, d, t) => { hall('day', t); g.save(); cam(540, 1000, 1); throne(760, 1330, .7); ravana(760, 1250, .62, { t, ex: 'smug' }); hanuman(270, 1650, .95, { t, arms: 'up', ex: 'happy', ropes: true }); g.restore() },
+  'FRIENDLY *ADVICE*', "RAVANA'S COURT", 'he suggests Ravana give Sita back.');
+shot(40.5, 42, (lt, d, t) => { hall('day', t); g.fillStyle = 'rgba(80,0,0,.25)'; g.fillRect(0, 0, W, H); g.save(); shake(t, lt > .3 && lt < .6 ? 10 : 0); cam(540, 1050, 1.45); ravana(540, 1500, 1, { t, ex: lt < .25 ? 'smug' : 'angry', turn: lt * 2.5 }); g.restore() },
+  'COUNTER *OFFER*', null, 'Ravana suggests death.');
+shot(42, 43.5, (lt, d, t) => { hall('day', t); const k = eout(lt / .6); guard(120, 1620, .8, { t, spear: false, skin: '#8a7ab0', ex: 'shock', cloth: '#2a4a8a' }); guard(960, 1620, .8, { t, spear: false, skin: '#b08a6a', ex: 'shock', flip: true, cloth: '#2a4a8a' });
+  vib(540, 1650 + (1 - k) * 60, 1.05 + k * .1, { t, hand: lt > .3, ex: 'neutral' }) },
+  'BROTHER *OBJECTS*', "VIBHISHANA'S PLEA", 'His brother Vibhishana objects:');
+shot(43.5, 45, (lt, d, t) => { hall('day', t); g.save(); cam(540, 1220, lerp(1.9, 2.1, lt / d)); vib(540, 1650, 1.1, { t, hand: true, ex: 'angry' }); g.restore() },
+  'ENVOY *RULES*', "VIBHISHANA'S PLEA", "you don't kill a messenger.");
+shot(45, 46.5, (lt, d, t) => { hall('dusk', t); g.save(); cam(540, 1050, 1.15); throne(540, 1500, .9); ravana(540, 1400, .8, { t, ex: 'deadpan', arms: 'wave' }); g.restore() },
+  'FINE *THEN*', null, 'Fine, says Ravana.');
+shot(46.5, 47.5, (lt, d, t) => { hall('dusk', t); const c = Math.sin(lt * 9) * 30; hanuman(540, 1650, 1, { t, ex: 'worried', ropes: true, tail: [[-40, -150], [-200, -80], [-150 + c, -300], [-60 + c, -260]] });
+  g.save(); g.translate(880, 600); txt('!', 0, 0, 220, '#ffe04a', OL, 22); g.restore() },
+  'TAIL *ALERT*', null, 'Monkeys love their tails.');
+shot(47.5, 49, (lt, d, t) => { hall('dusk', t); g.save(); shake(t, lt > .4 && lt < .7 ? 10 : 0); cam(640, 1100, 1.05); ravana(380, 1500, .9, { t, ex: 'angry', arms: lt > .3 ? 'point' : 'rest' }); g.restore() },
+  'BURN *IT*', 'THE TAIL', 'Burn the tail.');
+shot(49, 50, (lt, d, t) => { hall('dusk', t); g.save(); cam(380, 1300, 1.5); hanuman(540, 1650, 1, { t, ex: 'deadpan', ropes: true, rags: ease(lt / .9) });
+  guard(160, 1700, .6, { t, spear: false, ex: 'happy' }); g.restore() },
+  'OLD *RAGS*', 'THE TAIL', 'Wrapped in old cloth.');
+shot(50, 51, (lt, d, t) => { hall('dusk', t); g.save(); cam(380, 1300, 1.5); hanuman(540, 1650, 1, { t, ex: 'worried', ropes: true, rags: 1, oil: lt > .3 });
+  const tip = [370, 1210]; g.save(); g.translate(tip[0] - 40, tip[1] - 300); g.rotate(1.1); E(0, 0, 110, 90, '#a5651a'); E(0, -80, 50, 20, '#6b3d1f'); g.restore();
+  if (lt > .15) { g.globalAlpha = .9; for (let i = 0; i < 10; i++) { const k = ((lt * 3 + i / 10) % 1); C(tip[0] + 30 + Math.sin(i) * 10, tip[1] - 220 + k * 260, 12, '#e0b030', 0) } g.globalAlpha = 1 } g.restore() },
+  'OIL *BATH*', 'THE TAIL', 'Soaked in oil.');
+shot(51, 52, (lt, d, t) => { hall('dusk', t); g.save(); shake(t, lt > .35 && lt < .6 ? 12 : 0); cam(380, 1300, 1.5); hanuman(540, 1650, 1, { t, ex: lt > .35 ? 'shock' : 'worried', ropes: true, rags: 1, oil: true, fire: lt > .35 ? eout((lt - .35) / .3) : 0 });
+  const tx = lerp(150, 330, ease(lt / .35)); LN([[tx - 120, 1500], [tx, 1300]], 18, '#6b3d1f'); flame(tx, 1300, 90, t, 7); g.restore() },
+  'TAIL *LIT*', 'THE TAIL', 'Lit.');
+shot(52, 53.5, (lt, d, t) => { street('dusk', t); const x = lerp(200, 760, lt / d);
+  [[x - 360, 1700], [x + 330, 1720], [100, 1820], [900, 1800], [500, 1880]].forEach(([gx, gy], i) => guard(gx, gy, .7, { t: t + i, ex: 'happy', spear: i % 2 === 0, flip: i % 2 === 1 }));
+  hanuman(x, 1640 + Math.abs(Math.sin(t * 8)) * -14, .75, { t, ex: 'deadpan', ropes: true, rags: 1, fire: 1 }); LN([[x + 60, 1440], [x + 260, 1480]], 8, '#c9a06a', 3);
+  const b = Math.abs(Math.sin(t * 10)); RR(800, 1440, 120, 140, 30, '#c9862a', 6); E(860, 1440, 60, 20, '#f5ecd8', 5); LN([[790, 1380 - b * 30], [830, 1430]], 8, '#6b3d1f', 0) },
+  'VICTORY *PARADE*', null, 'Then they parade him through the streets.');
+shot(53.5, 55, (lt, d, t) => { street('dusk', t); g.fillStyle = 'rgba(20,10,30,.45)'; g.fillRect(0, 0, W, H); g.save(); cam(540, 1050, lerp(2.4, 2.7, lt / d));
+  hanuman(540, 1500, 1, { t, ex: lt > .5 ? 'smug' : 'deadpan', ropes: true, rags: 1, fire: 1 }); g.restore() },
+  'BIG *MISTAKE*', null, 'Big mistake.');
+shot(55, 57, (lt, d, t) => { sky('dusk', t); ground(1300, '#3f6a3a', '#1a3a1a'); asokaTree(560, 1280, 1.5, 'dusk', t, 3); g.save(); cam(540, 1150, lerp(1.2, 1.4, lt / d)); sita(560, 1450, 1, { t, ex: 'closed', pray: true }); glow(560, 1150, 300, 'rgba(255,230,160,.4)'); g.restore() },
+  'SITA *PRAYS*', 'AGNI, BE COOL', 'Sita hears, and prays to Agni, the fire god:');
+shot(57, 59, (lt, d, t) => { g.fillStyle = '#2a1a3a'; g.fillRect(0, 0, W, H); glow(540, 900, 800, lt > 1 ? 'rgba(120,180,255,.45)' : 'rgba(255,150,60,.45)'); agni(540, 1400, 1.3, t, lt / d);
+  if (lt > 1) { const r = rng(5); for (let i = 0; i < 16; i++) { const k = (t * .4 + r()) % 1; txt('❄', r() * W, k * H, 30 + r() * 30, '#dff3ff') } } },
+  'STAY *COOL*', 'AGNI, BE COOL', 'be cool to Hanuman.');
+shot(59, 60.5, (lt, d, t) => { sky('night', t); street('night', t); g.save(); cam(540, 1150, 1.25); hanuman(540, 1700, 1, { t, ex: 'neutral', ropes: true, rags: 1, fire: 1.8, tail: [[-40, -150], [-260, -160], [-300, -460], [-160, -600]] }); g.restore() },
+  'FULL *BLAZE*', null, 'The tail blazes.');
+shot(60.5, 62.5, (lt, d, t) => { g.fillStyle = '#0e1d4f'; g.fillRect(0, 0, W, H); glow(200, 300, 700, 'rgba(255,140,40,.4)'); g.save(); cam(540, 1000, 2.6);
+  hanuman(540, 1380, 1, { t, ex: 'closed', ropes: true, fur: true }); g.restore();
+  g.strokeStyle = 'rgba(200,230,255,.5)'; g.lineWidth = 6; for (let i = 0; i < 6; i++) { const y = 300 + i * 220, x = ((t * 900 + i * 300) % 1600) - 300; g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + 100, y - 40, x + 200, y + 40, x + 320, y); g.stroke() } },
+  'NICE *BREEZE*', null, 'Hanuman feels a breeze.');
+shot(62.5, 64, (lt, d, t) => { street('night', t); const k = lt < .5 ? 1 : lerp(1, .5, eout((lt - .5) / .3)); g.save(); cam(540, 1300, 1.2);
+  hanuman(540, 1700, .9 * k, { t, ex: 'smug', ropes: lt < .5, rags: 1, fire: 1 });
+  if (lt > .5) { const f = eout((lt - .5) / .5); LN([[380, 1690], [470, 1695 - f * 0]], 9, '#c9a06a', 3); LN([[560, 1700], [700, 1690]], 9, '#c9a06a', 3) } g.restore() },
+  'ROPES *OFF*', null, 'He slips the ropes,');
+shot(64, 65, (lt, d, t) => { sky('night', t); g.save(); shake(t, 10 * (1 - lt)); const k = eout(lt / .6);
+  P([[200, 1900], [200, 1200], [880, 1200], [880, 1900], [700, 1900], [700, 1450], [380, 1450], [380, 1900]], '#3b3478', 7); E(540, 1450, 160, 120, '#1a1640', 0);
+  hanuman(540, 2050, lerp(.6, 2.6, k), { t, ex: 'angry', arms: 'flex', rags: 1, fire: 1, gada: true }); g.restore() },
+  'MAXIMUM *MONKEY*', null, 'grows huge,');
+shot(65, 66.5, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1100, 1); lanka(1700, 1.1, 'night', t, 64.9 - 2, 21, 7);
+  const k = lt / d, x = lerp(100, 820, k), y = 1250 - Math.sin(k * Math.PI) * 280; hanuman(x, y, .7, { t, pose: 'fly', arms: 'fwd', ex: 'angry', rot: .3, rags: 1, fire: 1.2 }); g.restore() },
+  'ROOFTOP *RUN*', 'BURNING OF LANKA', 'and takes to the rooftops.');
+shot(66.5, 67.5, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1300, 1.3); building(540, 1800, 420, 700, 'night', 1, lt - .35, t, 5);
+  const x = lerp(100, 900, lt / d); hanuman(x, 1250 - Math.sin(lt / d * Math.PI) * 150, .55, { t, pose: 'fly', arms: 'fwd', rot: .4, rags: 1, fire: 1, ex: 'happy' }); g.restore() },
+  'HOUSE *ONE*', 'BURNING OF LANKA', 'House by house,');
+shot(67.5, 68.5, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1300, 1.1); building(300, 1800, 380, 600, 'night', 1, 99, t, 5); building(760, 1850, 520, 900, 'night', 1, lt - .3, t, 6);
+  const x = lerp(900, 200, lt / d); hanuman(x, 1080, .5, { t, pose: 'fly', arms: 'fwd', flip: true, rot: .3, rags: 1, fire: 1, ex: 'happy' }); g.restore() },
+  'MANSION *TWO*', 'BURNING OF LANKA', 'mansion by mansion,');
+shot(68.5, 69.5, (lt, d, t) => { sky('fire', t, false); sea(1500, 'night', t); g.save(); cam(540, 1250, lerp(1, .9, lt)); lanka(1500, .8, 'night', t, 0, 11, 12, true); smoke(300, 900, 1.2, t, 3, .4); smoke(800, 900, 1.2, t, 7, .4); g.restore(); glow(540, 1200, 900, 'rgba(255,90,20,.3)') },
+  'LANKA *BURNS*', 'BURNING OF LANKA', 'Lanka burns.');
+shot(69.5, 71, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1300, 1); building(150, 1800, 300, 700, 'night', 1, 99, t, 7); building(930, 1800, 300, 750, 'night', 1, 99, t, 8);
+  RR(400, 1450, 280, 350, 10, '#d8c8a0', 6); P([[370, 1460], [710, 1460], [540, 1300]], '#a5651a', 6); RR(505, 1640, 70, 160, 30, '#6b3d1f', 5);
+  const k = lt / d, x = lerp(100, 980, k); hanuman(x, 1300 - Math.sin(k * Math.PI) * 220, .5, { t, pose: 'fly', arms: 'fwd', rot: .2, rags: 1, fire: 1, ex: 'worried', tail: [[-40, -150], [-200, -260], [-260, -420], [-180, -560]] }); g.restore() },
+  'ONE *EXCEPTION*', "VIBHISHANA'S HOUSE", 'He skips exactly one house.');
+shot(71, 72, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1400, 1.5); building(130, 1800, 300, 700, 'night', 1, 99, t, 7); building(950, 1800, 300, 750, 'night', 1, 99, t, 8);
+  RR(400, 1450, 280, 350, 10, '#d8c8a0', 6); P([[370, 1460], [710, 1460], [540, 1300]], '#a5651a', 6); RR(505, 1640, 70, 160, 30, '#6b3d1f', 5);
+  RR(430, 1530, 220, 60, 10, '#ffe9a6', 4); txt('VIBHISHANA', 540, 1561, 30, OL); glow(540, 1600, 300, 'rgba(255,240,200,.3)'); g.restore() },
+  'SPARED *HOUSE*', "VIBHISHANA'S HOUSE", "Vibhishana's.");
+shot(72, 73, (lt, d, t) => { sky('night', t); g.save(); cam(540, 1100, 1.6); RR(150, 1100, 500, 700, 10, '#d8c8a0', 6); hanuman(760, 1600, .9, { t, flip: true, ex: 'closed', arms: 'hip', fire: .6, nod: lt / .7 }); g.restore() },
+  'MANNERS *MATTER*', null, 'Manners matter.');
+shot(73, 74.5, (lt, d, t) => { sky('fire', t, false); g.save(); g.globalAlpha = .8; lanka(1150, .5, 'night', t, 0, 11, 12, true); g.restore(); sea(1250, 'night', t); ground(1550, '#c9b080', '#6a5a3a');
+  g.save(); shake(t, lt > .3 && lt < .5 ? 12 : 0); const k = eout(lt / .35); hanuman(540, lerp(900, 1700, k), .9, { t, ex: 'neutral', arms: 'down', fire: 1, sq: lt > .3 ? lerp(.85, 1, clamp((lt - .3) / .2)) : 1 }); g.restore() },
+  'COOL *DOWN*', null, 'Then he dips his tail');
+shot(74.5, 76, (lt, d, t) => { sky('night', t); sea(1250, 'night', t); hanuman(640, 1400, .9, { t, ex: 'happy', flip: true, tail: [[-40, -150], [-150, 0], [-260, 200], [-320, 300]] });
+  const k = clamp(lt / d); for (let i = 0; i < 9; i++) { const r = rng(i), a = (t * .3 + r()) % 1; g.globalAlpha = .7 * (1 - a); C(380 + (r() - .5) * 200 + a * 80, 1650 - a * 900, 80 + a * 160, '#e8eef8', 0) } g.globalAlpha = 1 },
+  '*TSSSSS*', 'THE SEA', 'in the sea.');
+shot(76, 77, (lt, d, t) => { g.fillStyle = '#0e1d4f'; g.fillRect(0, 0, W, H); for (let i = 0; i < 24; i++) { g.save(); g.translate(540, 960); g.rotate(i / 24 * 6.28); LN([[0, 500], [0, 1400]], 14, 'rgba(255,255,255,.25)', 0); g.restore() }
+  g.save(); cam(540, 1000, lerp(1.8, 3.2, eout(lt / .2))); hanuman(540, 1380, 1, { t, ex: 'shock' }); g.restore() },
+  'WAIT. *WHAT?*', null, 'And panics.');
+shot(77, 80, (lt, d, t) => { sky('fire', t, false); g.save(); g.globalAlpha = 1; lanka(1300, .7, 'night', t, 0, 11, 12, true); g.restore(); sea(1300, 'night', t);
+  hanuman(260, 1750, .9, { t, ex: 'worried', flip: lt > .4 }); const k = back((lt - .6) / .4);
+  if (k > 0) { g.save(); g.translate(700, 640); g.scale(k, k); [[-200, 380, 30], [-140, 300, 45]].forEach(([x, y, r]) => C(x, y, r, '#fff', 6)); E(0, 0, 300, 240, '#fff', 7); g.save(); g.beginPath(); g.ellipse(0, 0, 280, 220, 0, 0, 7); g.clip(); g.fillStyle = '#7ec870'; g.fillRect(-300, -240, 600, 480); asokaTree(0, 200, .45, 'day', t, 3); sita(0, 220, .4, { t, ex: 'sad' }); g.restore(); txt('?', 210, -150, 160, '#e8322a', OL, 16); g.restore() }
+  if (lt > 1.6) { const b = Math.pow(Math.max(0, Math.sin(t * 7)), 8); g.fillStyle = `rgba(200,0,0,${b * .25})`; g.fillRect(0, 0, W, H) } },
+  'OH *NO*', null, 'Did I just burn the city with Sita in it?');
+shot(80, 81, (lt, d, t) => { sky('night', t); ground(1300, '#1d4a2a', '#0a2a14'); glow(560, 1100, 700, 'rgba(255,240,200,.35)'); asokaTree(560, 1280, 1.5, 'night', t, 3); sita(560, 1450, 1, { t, ex: 'closed', pray: true }); embers(560, 1100, 1000, 900, t, 11, 30) },
+  'SITA *SAFE*', null, "She's untouched.");
+shot(81, 82, (lt, d, t) => { sky('night', t); ground(1300, '#1d4a2a', '#0a2a14'); g.save(); cam(560, 900, 2); asokaTree(560, 1280, 1.5, 'night', t, 3); asokaTree(540, 1100, 1.1, 'night', t, 4); hanuman(560, 760 + (1 - eout(lt / .3)) * 120, .5, { t, ex: 'worried', arms: 'hip' }); g.restore() },
+  'DOUBLE *CHECK*', null, 'He checks anyway.');
+shot(82, 84, (lt, d, t) => { sky('fire', t, false); g.save(); cam(540, 1100, lerp(1.3, 1.15, lt / d)); lanka(1950, 1.3, 'night', t, 0, 31, 7, true); RR(80, 1400, 920, 60, 10, '#3b3478', 6);
+  ravana(540, 1420, .95, { t, ex: 'shock', jaw: eout(lt / .6) }); g.restore(); glow(540, 1800, 800, 'rgba(255,90,20,.35)') },
+  'ONE *WOMAN*', null, 'Ravana stole one woman,');
+shot(84, 87, (lt, d, t) => { sky('fire', t); lanka(1650, .9, 'night', t, 0, 11, 12, true); sea(1650, 'night', t); const k = eout(lt / d), x = lerp(250, 1250, k), y = lerp(1300, 200, k);
+  g.strokeStyle = 'rgba(255,190,80,.6)'; g.lineWidth = 30; g.lineCap = 'round'; g.beginPath(); g.moveTo(250, 1300); g.quadraticCurveTo(lerp(250, x, .5), lerp(1300, y, .3), x, y); g.stroke();
+  hanuman(x, y, lerp(.7, .3, k), { t, pose: 'fly', arms: 'fwd', rot: .9, ex: 'happy', gada: true }) },
+  'WHOLE *CITY*', null, 'and lost a city to the monkey he tied up.');
+shot(87, 90, (lt, d, t) => { g.fillStyle = '#1a0e2a'; g.fillRect(0, 0, W, H); glow(540, 800, 900, 'rgba(255,120,40,.4)'); hanuman(540, 1180, .85, { t, ex: 'happy', arms: 'up' });
+  txt('QuasiMythology', 540, 300, 96, '#ffe04a', OL, 20); txt('the 100-Second Series', 540, 410, 52, '#fff', OL, 12);
+  const k = back((lt - .4) / .4), p = lt > 1.5 && lt < 1.8; g.save(); g.translate(540, 1420); g.scale(k * (p ? .92 : 1), k * (p ? .92 : 1)); RR(-300, -80, 600, 160, 80, p ? '#888' : '#e8322a', 8); txt(p || lt > 1.8 ? 'SUBSCRIBED ✓' : 'SUBSCRIBE', 0, 0, 66, '#fff'); g.restore();
+  if (lt > 1.2) { const c = eout((lt - 1.2) / .3); g.save(); g.translate(lerp(900, 640, c), lerp(1700, 1460, c)); P([[0, 0], [0, 90], [24, 66], [44, 110], [60, 102], [40, 60], [74, 58]], '#fff', 6); g.restore() } },
+  'HIT *SUBSCRIBE*', null, 'Subscribe for the next hundred seconds.');
+
+/* ---------- HUD ---------- */
+let SUBS = !/subs=0/.test(location.search);
+function shotAt(t) { for (let i = S.length - 1; i >= 0; i--) if (t >= S[i].a) return i; return 0 }
+function caption(s, lt) {
+  const k = back(lt / .18), parts = s.split('*'); g.save(); g.translate(540, 1395); g.scale(k, k); g.rotate(-.025);
+  g.font = '700 108px Fredoka, sans-serif'; const words = parts.filter(Boolean), widths = parts.map(p => g.measureText(p).width), total = widths.reduce((a, b) => a + b, 0);
+  const scale = Math.min(1, 980 / total); g.scale(scale, scale); let x = -total / 2;
+  parts.forEach((p, i) => { if (!p) return; txt(p, x, 0, 108, i % 2 ? '#ffe04a' : '#fff', OL, 26, 'left'); x += widths[i] });
+  g.restore();
+}
+function banner(s, lt) {
+  const k = eout(lt / .22), x = lerp(-900, 0, k); g.save(); g.translate(x, 0);
+  g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 20; P([[0, 190], [800, 190], [760, 330], [0, 330]], '#d81e1e', 0); g.shadowBlur = 0;
+  RR(0, 190, 14, 140, 0, '#ffd23f', 0); txt(s, 50, 238, 58, '#fff', '#7a0a0a', 8, 'left'); txt(VAL, 52, 296, 32, '#ffe9c4', '#7a0a0a', 0, 'left', 600);
+  g.restore();
+}
+function subtitle(s) {
+  g.font = '600 46px Fredoka, sans-serif'; const words = s.split(' '), lines = []; let cur = '';
+  words.forEach(w => { const n = cur ? cur + ' ' + w : w; if (g.measureText(n).width > 860 && cur) { lines.push(cur); cur = w } else cur = n }); lines.push(cur);
+  lines.forEach((l, i) => { const y = 1545 + i * 60, w = g.measureText(l).width; RR(540 - w / 2 - 22, y - 30, w + 44, 60, 14, 'rgba(0,0,0,.55)', 0); txt(l, 540, y, 46, '#fff', OL, 0, 'center', 600) });
+}
+function timerHUD(t) { const sec = Math.min(t, DUR); g.save(); g.translate(975, 110); C(0, 0, 62, 'rgba(0,0,0,.45)', 0); g.beginPath(); g.arc(0, 0, 52, -Math.PI / 2, -Math.PI / 2 + sec / 100 * 6.283); g.lineWidth = 12; g.strokeStyle = '#ffd23f'; g.lineCap = 'round'; g.stroke(); txt(String(Math.floor(sec)), 0, 2, 44, '#fff'); g.restore() }
+const FLASH = [1.5 + 1.1, 10, 24.5, 32, 51.35, 64, 68.5, 76, 84];
+function render(t) {
+  t = clamp(t, 0, DUR - 1e-3); const i = shotAt(t), s = S[i], lt = t - s.a;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.save(); SIL = false; s.f(lt, s.b - s.a, t); g.restore(); g.setTransform(1, 0, 0, 1, 0, 0);
+  if (lt < .07) { g.fillStyle = `rgba(0,0,0,${.55 * (1 - lt / .07)})`; g.fillRect(0, 0, W, H) }
+  FLASH.forEach(f => { const k = t - f; if (k >= 0 && k < .18) { g.fillStyle = `rgba(255,255,255,${.85 * (1 - k / .18)})`; g.fillRect(0, 0, W, H) } });
+  const v = g.createRadialGradient(540, 960, 600, 540, 960, 1250); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.35)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  if (s.ban) banner(s.ban, lt);
+  if (i > 1 && i < S.length - 1) timerHUD(t);
+  caption(s.cap, lt); if (SUBS) subtitle(s.nar);
+}
+
+/* ---------- sound: one event list, scheduled on a live or offline AudioContext ---------- */
+const SFX = [];
+const sx = (time, name, vol = 1) => SFX.push([time, name, vol]);
+[[0, 'roar'], [0, 'whoosh'], [2.6, 'scratch'], [3.5, 'tick'], [6, 'chuckle'], [7.5, 'drone'], [8.5, 'crunch'], [9.3, 'rumble'], [10, 'whoosh', 1.3], [10, 'thump'], [11.5, 'squeak'],
+ [12.6, 'ding'], [13.3, 'ding'], [14.6, 'bloop'], [15.5, 'pizz'], [16, 'pizz'], [16.5, 'pizz'], [17, 'birds'], [17, 'bell'], [19.2, 'grunt'], [21.4, 'ting'], [22.6, 'shimmer'], [24.5, 'stamp'],
+ [26.2, 'crash'], [27.6, 'strike'], [28.6, 'wheel'], [30, 'charge'], [31.6, 'whoosh'], [32, 'impact'], [32.05, 'bell', .6], [33.6, 'creak'], [35, 'blip'], [36.3, 'squeak'], [37.5, 'murmur'], [37.5, 'scrape'],
+ [40.7, 'whoosh'], [40.8, 'gong'], [42, 'hush'], [43.6, 'drum'], [45.1, 'sigh'], [46.5, 'sting'], [47.8, 'gong'], [49, 'rustle'], [50.2, 'glug'], [51.35, 'whoomp'], [52, 'conch'], [52, 'drums'], [52, 'crowd'],
+ [55, 'bell'], [57.3, 'shimmer'], [57.8, 'frost'], [59, 'roar'], [60.5, 'wind'], [61.3, 'ahh'], [62.6, 'slither'], [63.1, 'slither'], [64, 'rumble'], [64, 'impact'], [65, 'whoosh'], [65.9, 'crunch'],
+ [66.85, 'whoomp'], [67.8, 'whoomp', 1.2], [68.5, 'roar', 1.4], [68.5, 'choir'], [69.6, 'whoosh'], [71, 'ding'], [72.3, 'ding', .7], [73.35, 'thump'], [74.5, 'sizzle'], [76, 'scratch'], [77, 'heart'], [78, 'heart'], [79, 'heart'],
+ [80, 'bell'], [81, 'pizz'], [81.3, 'pizz'], [82, 'crackle'], [84, 'whoosh', 1.4], [84, 'hit'], [88.5, 'click'], [88.6, 'ding'], [89, 'fanfare']].forEach(e => sx(...e));
+S.forEach(s => { if (s.a > 3 && !SFX.some(e => Math.abs(e[0] - s.a) < .05 && e[1] === 'whoosh')) sx(s.a, 'swish', .5) });
+
+function buildAudio(ac, out, from = 0) {
+  const SR = ac.sampleRate, master = ac.createGain(); master.gain.value = .8; const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; master.connect(comp); comp.connect(out);
+  const nb = ac.createBuffer(1, SR * 3, SR), nd = nb.getChannelData(0), r = rng(99); for (let i = 0; i < nd.length; i++) nd[i] = r() * 2 - 1;
+  const T = x => ac.currentTime + .05 + x - from;
+  const env = (gn, t0, a, d, v, sus = 0) => { gn.gain.setValueAtTime(0, t0); gn.gain.linearRampToValueAtTime(v, t0 + a); if (sus) gn.gain.setValueAtTime(v, t0 + a + sus); gn.gain.exponentialRampToValueAtTime(1e-4, t0 + a + sus + d) };
+  function tone(t0, type, f0, f1, dur, v, o = {}) { if (t0 + dur < ac.currentTime) return; const os = ac.createOscillator(), gn = ac.createGain(); os.type = type; os.frequency.setValueAtTime(f0, t0); os.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t0 + dur);
+    let node = os; if (o.lp) { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; os.connect(f); node = f }
+    if (o.vib) { const l = ac.createOscillator(), lg = ac.createGain(); l.frequency.value = o.vib; lg.gain.value = f0 * .02; l.connect(lg); lg.connect(os.frequency); l.start(t0); l.stop(t0 + dur + .1) }
+    node.connect(gn); gn.connect(o.dest || master); env(gn, t0, o.a || .005, dur, v, o.sus || 0); os.start(t0); os.stop(t0 + (o.a || .005) + (o.sus || 0) + dur + .05) }
+  function noise(t0, dur, v, type, f0, f1, o = {}) { if (t0 + dur < ac.currentTime) return; const s = ac.createBufferSource(); s.buffer = nb; s.loop = true; const f = ac.createBiquadFilter(); f.type = type; f.Q.value = o.q || 1; f.frequency.setValueAtTime(f0, t0); f.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+    const gn = ac.createGain(); s.connect(f); f.connect(gn); gn.connect(o.dest || master); env(gn, t0, o.a || .005, dur, v, o.sus || 0); s.start(t0, (o.off || 0) % 2); s.stop(t0 + (o.a || .005) + (o.sus || 0) + dur + .05) }
+  const X = {
+    whoosh: (t, v) => noise(t, .5, .5 * v, 'bandpass', 300, 2400, { a: .2, q: 2 }), swish: (t, v) => noise(t, .25, .35 * v, 'bandpass', 2000, 600, { a: .06, q: 1.5 }),
+    roar: (t, v) => { noise(t, 1.6, .6 * v, 'lowpass', 900, 300, { a: .2 }); tone(t, 'sawtooth', 55, 45, 1.6, .15 * v, { lp: 200, a: .2 }) }, crackle: (t, v) => { for (let i = 0; i < 14; i++) noise(t + i * .13 + Math.sin(i * 7) * .05, .03, .35 * v, 'highpass', 2500, 3000) },
+    scratch: (t, v) => { noise(t, .18, .6 * v, 'bandpass', 2000, 300, { q: 3 }); tone(t, 'sawtooth', 500, 80, .18, .2 * v, { lp: 1500 }) }, tick: (t, v) => tone(t, 'square', 1800, 1800, .03, .15 * v),
+    chuckle: (t, v) => { for (let i = 0; i < 5; i++) tone(t + i * .14, 'triangle', 240 - i * 18, 200 - i * 18, .1, .3 * v, { lp: 1200 }) }, drone: (t, v) => tone(t, 'sawtooth', 110, 104, 1, .12 * v, { lp: 500, a: .1 }),
+    crunch: (t, v) => { for (let i = 0; i < 4; i++) noise(t + i * .07, .08, .5 * v, 'bandpass', 900, 500, { q: 2 }) }, rumble: (t, v) => noise(t, 1.2, .8 * v, 'lowpass', 180, 90, { a: .1 }),
+    thump: (t, v) => tone(t, 'sine', 130, 40, .35, .9 * v), impact: (t, v) => { tone(t, 'sine', 90, 30, .7, 1 * v); noise(t, .5, .6 * v, 'lowpass', 3000, 200) },
+    squeak: (t, v) => tone(t, 'sine', 1800, 2600, .18, .2 * v), ding: (t, v) => { tone(t, 'sine', 1320, 1320, .7, .3 * v); tone(t, 'sine', 2640, 2640, .4, .1 * v) },
+    bloop: (t, v) => tone(t, 'sine', 900, 160, .3, .45 * v), pizz: (t, v) => tone(t, 'triangle', 660, 650, .12, .3 * v, { lp: 2000 }),
+    birds: (t, v) => { for (let i = 0; i < 6; i++) tone(t + i * .22 + (i % 2) * .05, 'sine', 3000 + i * 120, 4200, .07, .08 * v) }, bell: (t, v) => { [1, 2.4, 3.9].forEach((k, i) => tone(t, 'sine', 523 * k, 523 * k, 2 / (i + 1), .25 * v / (i + 1))) },
+    grunt: (t, v) => { tone(t, 'sawtooth', 95, 70, .3, .3 * v, { lp: 500 }); tone(t + .35, 'sawtooth', 85, 65, .3, .25 * v, { lp: 500 }) }, ting: (t, v) => { tone(t, 'sine', 2500, 2500, 1, .3 * v); tone(t, 'sine', 6300, 6300, .5, .1 * v) },
+    shimmer: (t, v) => { for (let i = 0; i < 8; i++) tone(t + i * .06, 'sine', 1200 * Math.pow(1.122, i), 1200 * Math.pow(1.122, i), .6, .08 * v) }, stamp: (t, v) => { tone(t, 'sine', 160, 50, .25, .9 * v); noise(t, .12, .5 * v, 'lowpass', 2500, 400) },
+    crash: (t, v) => { noise(t, .9, .7 * v, 'lowpass', 2500, 300); tone(t, 'sine', 110, 35, .5, .8 * v); noise(t + .25, .6, .4 * v, 'bandpass', 1200, 600) }, strike: (t, v) => { for (let i = 0; i < 6; i++) noise(t + i * .03, .15, .5 * v, 'bandpass', 1500 - i * 100, 700, { q: 4 }) },
+    wheel: (t, v) => { for (let i = 0; i < 10; i++) tone(t + i * .13, 'square', 220, 200, .04, .12 * v * (1 - i / 10), { lp: 1200 }) }, charge: (t, v) => tone(t, 'sawtooth', 80, 900, 1.6, .25 * v, { lp: 2500, a: 1.2 }),
+    creak: (t, v) => tone(t, 'sawtooth', 140, 110, .9, .2 * v, { lp: 900, vib: 30, a: .2 }), blip: (t, v) => tone(t, 'square', 900, 300, .08, .2 * v), murmur: (t, v) => noise(t, 1.6, .25 * v, 'bandpass', 500, 450, { a: .3, q: .7 }),
+    scrape: (t, v) => noise(t, 1.4, .2 * v, 'bandpass', 1500, 900, { a: .1, q: 2 }), gong: (t, v) => { [74, 113, 157, 201, 266].forEach((f, i) => tone(t, 'sine', f, f, 3 - i * .3, .35 * v / (i + 1))); noise(t, .8, .25 * v, 'bandpass', 600, 300) },
+    hush: (t, v) => noise(t, .8, .2 * v, 'highpass', 3000, 2000, { a: .1 }), drum: (t, v) => { tone(t, 'sine', 110, 45, .5, 1 * v); noise(t, .1, .3 * v, 'lowpass', 1500, 300) },
+    sigh: (t, v) => noise(t, .8, .3 * v, 'bandpass', 1400, 400, { a: .15, q: 2 }), sting: (t, v) => { tone(t, 'sawtooth', 392, 392, .15, .2 * v, { lp: 1800 }); tone(t + .18, 'sawtooth', 370, 360, .5, .2 * v, { lp: 1800 }) },
+    rustle: (t, v) => { for (let i = 0; i < 5; i++) noise(t + i * .16, .14, .25 * v, 'highpass', 3000, 3500) }, glug: (t, v) => { for (let i = 0; i < 5; i++) tone(t + i * .15, 'sine', 300, 120, .1, .4 * v) },
+    whoomp: (t, v) => { noise(t, .9, .8 * v, 'lowpass', 200, 2500, { a: .04 }); tone(t, 'sine', 70, 40, .6, .8 * v) }, conch: (t, v) => tone(t, 'sawtooth', 233, 228, 1.2, .2 * v, { lp: 1100, vib: 5, a: .4, sus: .3 }),
+    drums: (t, v) => { for (let i = 0; i < 6; i++) tone(t + i * .25, 'sine', i % 2 ? 180 : 95, 50, .25, .6 * v) }, crowd: (t, v) => { noise(t, 1.5, .25 * v, 'bandpass', 700, 900, { a: .2, q: .5 }); for (let i = 0; i < 4; i++) tone(t + i * .3, 'sawtooth', 300 + i * 40, 420 + i * 30, .2, .07 * v, { lp: 1500 }) },
+    frost: (t, v) => { for (let i = 0; i < 7; i++) tone(t + i * .1, 'sine', 3000 + (i * 733) % 2000, 3000 + (i * 733) % 2000, .3, .08 * v) }, wind: (t, v) => noise(t, 2, .35 * v, 'bandpass', 500, 800, { a: .5, q: .8 }),
+    ahh: (t, v) => tone(t, 'triangle', 330, 250, .7, .2 * v, { lp: 900, a: .1 }), slither: (t, v) => noise(t, .4, .3 * v, 'bandpass', 2200, 1200, { a: .05, q: 2 }),
+    choir: (t, v) => { [220, 277, 330, 440].forEach(f => tone(t, 'sawtooth', f, f, 1.6, .07 * v, { lp: 1600, vib: 5, a: .2 })) }, sizzle: (t, v) => noise(t, 2, .5 * v, 'highpass', 5000, 2500, { a: .02 }),
+    heart: (t, v) => { tone(t, 'sine', 70, 40, .2, .9 * v); tone(t + .22, 'sine', 65, 40, .25, .7 * v) }, hit: (t, v) => { [110, 165, 220, 330, 440].forEach(f => tone(t, 'sawtooth', f, f, 1.4, .08 * v, { lp: 2400 })); tone(t, 'sine', 80, 35, .8, .9 * v) },
+    click: (t, v) => tone(t, 'square', 1500, 1200, .03, .25 * v), fanfare: (t, v) => { [523, 659, 784, 1047].forEach((f, i) => tone(t + i * .12, 'triangle', f, f, i === 3 ? .9 : .2, .22 * v, { lp: 3000 })) }
+  };
+  SFX.forEach(([time, n, v]) => { if (time >= from - .05 && X[n]) X[n](T(time), v) });
+  // score: tanpura-like drone through the day, a tabla-ish pulse, a drop on "Big mistake", a faster pulse and fire bed through the night
+  const bed = ac.createGain(); bed.gain.value = 1; bed.connect(master);
+  const dr = (a, b, v) => { if (b < from) return; const a2 = Math.max(a, from);[[130.8, 1], [196, .6], [261.6, .4]].forEach(([f, k]) => tone(T(a2), 'sawtooth', f, f * 1.002, 1.5, .05 * v * k, { lp: 700, a: .8, sus: b - a2 - .8, vib: 4.5, dest: bed })) };
+  dr(3.5, 53.4, 1); dr(55, 59, .7); dr(59, 76, 1.2); dr(80, 90, .9);
+  const pulse = (a, b, bpm, v) => { const step = 60 / bpm; for (let x = a; x < b; x += step) { if (x < from) continue; const k = Math.round((x - a) / step) % 8; tone(T(x), 'sine', k % 4 === 0 ? 95 : 300, k % 4 === 0 ? 60 : 280, k % 4 === 0 ? .35 : .12, (k % 4 === 0 ? .35 : .12) * v, { dest: bed }) } };
+  pulse(3.5, 53.4, 100, 1); pulse(59, 76, 132, 1.3); pulse(80, 89, 100, .9);
+  if (from < 76) { const a = Math.max(59, from); noise(T(a), .8, .12, 'lowpass', 700, 500, { a: .5, sus: 76 - a - .5, dest: bed, off: 1 }) }
+  return master;
+}
+function wav(buf) { const n = buf.length, ch = buf.numberOfChannels, out = new DataView(new ArrayBuffer(44 + n * ch * 2)); const w = (o, s) => { for (let i = 0; i < s.length; i++) out.setUint8(o + i, s.charCodeAt(i)) };
+  w(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true); out.setUint32(24, buf.sampleRate, true); out.setUint32(28, buf.sampleRate * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, n * ch * 2, true);
+  const d = [...Array(ch)].map((_, c) => buf.getChannelData(c)); let o = 44; for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { out.setInt16(o, clamp(d[c][i], -1, 1) * 32767, true); o += 2 } return new Uint8Array(out.buffer) }
+window.renderAudio = async () => { const oc = new OfflineAudioContext(2, 48000 * DUR, 48000); buildAudio(oc, oc.destination, 0); const b = await oc.startRendering(); const u = wav(b); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s) };
+window.render = render; window.DUR = DUR; window.SHOTS = S;
+
+/* ---------- player ---------- */
+let ac = null, playing = false, t0 = 0, cur = 0, muted = false, outGain = null;
+const $ = id => document.getElementById(id);
+function startAudio(from) { if (ac) ac.close(); ac = new (window.AudioContext || window.webkitAudioContext)(); outGain = ac.createGain(); outGain.gain.value = muted ? 0 : 1; outGain.connect(ac.destination); buildAudio(ac, outGain, from) }
+function play() { if (cur >= DUR - .05) cur = 0; playing = true; t0 = performance.now() / 1000 - cur; startAudio(cur); $('pp').textContent = 'Pause'; $('big').style.display = 'none'; loop() }
+function pause() { playing = false; if (ac) { ac.close(); ac = null } $('pp').textContent = 'Play' }
+function loop() { if (!playing) return; cur = performance.now() / 1000 - t0; if (cur >= DUR) { cur = DUR; playing = false; render(DUR); $('pp').textContent = 'Replay'; $('big').style.display = 'flex'; $('big').firstChild.textContent = '↻ Replay'; return } render(cur); $('fill').style.width = (cur / DUR * 100) + '%'; requestAnimationFrame(loop) }
+$('big').onclick = play; $('pp').onclick = () => playing ? pause() : play();
+$('mute').onclick = () => { muted = !muted; if (outGain) outGain.gain.value = muted ? 0 : 1; $('mute').textContent = 'Sound: ' + (muted ? 'off' : 'on') };
+$('subs').onclick = () => { SUBS = !SUBS; $('subs').textContent = 'Subs: ' + (SUBS ? 'on' : 'off'); if (!playing) render(cur) };
+$('bar').onclick = e => { const r = $('bar').getBoundingClientRect(); cur = clamp((e.clientX - r.left) / r.width) * DUR; $('fill').style.width = (cur / DUR * 100) + '%'; if (playing) { t0 = performance.now() / 1000 - cur; startAudio(cur) } else render(cur) };
+if (/capture/.test(location.search)) document.body.classList.add('capture');
+document.fonts.load('700 60px Fredoka').then(() => { render(4.6); window.READY = true });
+</script></body></html>
