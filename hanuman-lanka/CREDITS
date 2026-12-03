@@ -1,0 +1,8 @@
+Hanuman Burns Lanka — 100-Second Series (QuasiMythology) — credits
+
+Script: ../hanuman_burns_lanka_script.md (source: Sundara Kanda, Valmiki Ramayana).
+Picture: hand-drawn 2D canvas animation in index.html; every frame is a pure function of time (window.render(t)).
+Sound: all synthesised with Web Audio in index.html (no samples or recordings). Narration is not recorded yet:
+  the burned-in subtitles carry the script; open index.html?subs=0 to hide them once a voice-over is added.
+MP4: node capture.js <abs path to index.html> <out.mp4> <tmp.wav>  (Playwright + ffmpeg, 30 fps), then loudnorm to -14 LUFS.
+Font: Fredoka by The Fredoka Project Authors, SIL Open Font License 1.1 (fonts/OFL.txt).
